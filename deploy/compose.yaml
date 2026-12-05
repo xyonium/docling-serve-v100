@@ -25,7 +25,7 @@
 
 services:
   docling-serve:
-    image: ${DOCLING_IMAGE-ghcr.io/xyonium/docling-serve-v100:latest-cpu}
+    image: ${DOCLING_IMAGE-ghcr.io/xyonium/docling-serve-v100:latest}
     container_name: ${DOCLING_CONTAINER_NAME-docling-serve}
     restart: unless-stopped
     security_opt:
@@ -37,10 +37,15 @@ services:
         required: false
     ports:
       - "${DOCLING_BIND-127.0.0.1:5001}:5001"
+    # 上游 CMD 是 `docling-tools models download --all && docling-serve run`，
+    # 会下载约 28 GB 的可选模型（含 Apple MLX 版、4B 视觉模型等）。
+    # 这里直接起服务，模型按需加载。
+    entrypoint: ["docling-serve"]
+    command: ["run"]
     environment:
       # --- 运行设备 ---
       # VLM 模式下容器不做推理，CPU 即可；CPU 镜像没有 CUDA 运行时，别设 cuda
-      DOCLING_DEVICE: "${DOCLING_DEVICE-cpu}"
+      DOCLING_DEVICE: "${DOCLING_DEVICE-cuda}"
 
       # --- 允许调用远程推理服务（LocalAI）；不设则 API 引擎直接抛异常 ---
       DOCLING_SERVE_ENABLE_REMOTE_SERVICES: "${DOCLING_SERVE_ENABLE_REMOTE_SERVICES-true}"
@@ -78,10 +83,20 @@ services:
       OMP_NUM_THREADS: "${DOCLING_CPUS-4}"
       MKL_NUM_THREADS: "${DOCLING_CPUS-4}"
 
+    volumes:
+      # 模型缓存单独成卷，不与 open-webui 的缓存混在一起；
+      # 若之后要与 MinerU 共用，改挂同一个卷即可
+      - ${DOCLING_CACHE_VOLUME-docling_cache}:/opt/app-root/src/.cache
+
     deploy:
       resources:
         limits:
           cpus: "${DOCLING_CPUS-4}"
+        reservations:
+          devices:
+            - driver: nvidia
+              device_ids: ["${DOCLING_GPU-1}"]
+              capabilities: [gpu]
 
     healthcheck:
       test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:5001/health || exit 1"]
