@@ -73,6 +73,7 @@ jobs:
             -f patch/deploy/Dockerfile.gpu \
             --build-arg BASE_IMAGE=docling-base:ci \
             -t "ghcr.io/${IMAGE_REPOSITORY}:latest" \
+            -t docling-v100:local \
             patch/deploy
 
       - name: Smoke test
@@ -87,7 +88,7 @@ jobs:
           docker run --rm \
             -v "$PWD/patch/deploy:/d:ro" \
             --entrypoint python \
-            "ghcr.io/${IMAGE_REPOSITORY}:latest" \
+            docling-v100:local \
             /d/validate-presets.py --env-file /d/.env.example
 
       # compose 里引用的镜像名/端口必须与仓库一致，防止改了一处忘另一处
