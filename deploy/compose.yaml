@@ -98,3 +98,7 @@ services:
       timeout: 10s
       retries: 5
       start_period: 90s
+
+volumes:
+  docling_cache:
+    name: ${DOCLING_CACHE_VOLUME-docling_cache}
