@@ -13,7 +13,7 @@ on:
   push:
     branches: [main]
     paths:
-      - "deploy/Dockerfile.gpu"
+      - "deploy/**"
       - ".github/workflows/build-cu126.yml"
 
 permissions:
