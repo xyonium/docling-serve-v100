@@ -1,43 +1,37 @@
 # 给 docling-serve 的 CPU 构建结果补上 V100 可用的 CUDA 运行时。
 #
 # 背景：上游 Containerfile 用 Python 3.14 + 依赖组（pypi/cpu/cu132）构建。
-# 其中 cu132 = CUDA 13.2，PyTorch 的 cu130+ 轮子不再包含 sm_70，V100 跑不了。
-# 所以基础镜像用 `--group cpu` 构建（不装 CUDA torch），再在这一层换成
-# cu129 的 torch —— CUDA 12.9 仍然支持 Volta，且 cu129 有 cp314 轮子。
+# cu132 = CUDA 13.2，PyTorch cu130+ 不再包含 sm_70，V100 跑不了。
+# 所以底座用 `--group cpu`（不装 CUDA torch，也跳过 flash-attn 编译），
+# 再在这一层换成 cu129 的 torch —— CUDA 12.9 仍然支持 Volta。
 #
-# torch 2.10.0+cu129 / torchvision 0.25.0+cu129 是本机 vLLM 后端验证过的组合
-# （3×V100-SXM3，驱动 575）。换版本前请先确认目标版本仍包含 sm_70：
-#   docker run --rm <image> python -c "import torch;print(torch.cuda.get_arch_list())"
+# 选 cpu 而不是 cu132 作底座：cu132 会先装进一整套 CUDA 13 的 nvidia-* 运行时
+#（约 3-4 GB），覆盖后这些包会变成孤儿留在镜像里，cu12/cu13 两套运行时并存。
+#
+# torch 版本：上游 lock 是 2.15，cu129 索引最高到 2.13.0，取最接近的 2.13.0。
+# 若端到端验证出问题，回退已验证过的 2.10.0（我们用它跑通过 vLLM 0.19.1）。
 ARG BASE_IMAGE
 
 FROM ${BASE_IMAGE}
 
+# 上游只在构建阶段用 --mount 挂载 uv，最终镜像里没有它
+COPY --from=ghcr.io/astral-sh/uv:0.13.4 /uv /bin/uv
+
 USER 0
 
-# 只替换 torch 两个包，其余依赖保持上游解析结果
-RUN if command -v uv >/dev/null 2>&1; then \
-      uv pip install --no-cache --force-reinstall \
-        --index-url https://download.pytorch.org/whl/cu129 \
-        torch==2.10.0+cu129 torchvision==0.25.0+cu129; \
-    else \
-      python -m pip install --no-cache-dir --force-reinstall \
-        --index-url https://download.pytorch.org/whl/cu129 \
-        torch==2.10.0+cu129 torchvision==0.25.0+cu129; \
-    fi
+# venv 在 /opt/app-root（UV_PROJECT_ENVIRONMENT），必须显式指定解释器，
+# 否则 uv pip 会按 VIRTUAL_ENV/.venv 的规则装到别处。
+# 用 --reinstall-package 只换这两个包，不用 --force-reinstall（那会连带重装依赖集合）。
+RUN uv pip install --python /opt/app-root/bin/python \
+      --index-url https://download.pytorch.org/whl/cu129 \
+      --no-cache \
+      --reinstall-package torch \
+      --reinstall-package torchvision \
+      torch==2.13.0+cu129 torchvision==0.28.0+cu129
 
-# 自检：确认构建产物确实带 sm_70，否则 V100 上会在第一次推理时炸。
-# 注意用 _cuda_getArchFlags()：构建机没有 GPU，torch.cuda.get_arch_list() 会返回空列表，
+# 自检。构建机没有 GPU，torch.cuda.get_arch_list() 会返回空列表，
 # 但编译进去的 arch 标志是静态可查的。
-RUN python -c "
-import torch
-flags = torch._C._cuda_getArchFlags()
-print('torch', torch.__version__, '| cuda', torch.version.cuda)
-print('arch flags:', flags)
-assert torch.version.cuda is not None and torch.version.cuda.startswith('12.'), \
-    f'CUDA 版本不对: {torch.version.cuda}（V100 需要 12.x，cu130+ 不支持 sm_70）'
-assert 'sm_70' in flags, f'编译目标缺少 sm_70，V100 不可用: {flags}'
-print('OK: V100 (sm_70) 可用')
-"
+RUN /opt/app-root/bin/python -c "import torch; f=torch._C._cuda_getArchFlags(); print('torch', torch.__version__, '| cuda', torch.version.cuda); print('arch flags:', f); assert torch.version.cuda and torch.version.cuda.startswith('12.'), 'wrong cuda: %s' % torch.version.cuda; assert 'sm_70' in f, 'missing sm_70: %s' % f; print('OK: V100 (sm_70) supported')"
 
 USER 1001
 
