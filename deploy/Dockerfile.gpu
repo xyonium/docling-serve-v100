@@ -25,8 +25,19 @@ RUN if command -v uv >/dev/null 2>&1; then \
         torch==2.10.0+cu129 torchvision==0.25.0+cu129; \
     fi
 
-# 自检：确认构建产物确实带 sm_70，否则 V100 上会在第一次推理时炸
-RUN python -c "import torch; archs = torch.cuda.get_arch_list(); print('arch list:', archs); assert any(a.startswith('sm_70') for a in archs), 'CUDA 运行时缺少 sm_70，V100 不可用'"
+# 自检：确认构建产物确实带 sm_70，否则 V100 上会在第一次推理时炸。
+# 注意用 _cuda_getArchFlags()：构建机没有 GPU，torch.cuda.get_arch_list() 会返回空列表，
+# 但编译进去的 arch 标志是静态可查的。
+RUN python -c "
+import torch
+flags = torch._C._cuda_getArchFlags()
+print('torch', torch.__version__, '| cuda', torch.version.cuda)
+print('arch flags:', flags)
+assert torch.version.cuda is not None and torch.version.cuda.startswith('12.'), \
+    f'CUDA 版本不对: {torch.version.cuda}（V100 需要 12.x，cu130+ 不支持 sm_70）'
+assert 'sm_70' in flags, f'编译目标缺少 sm_70，V100 不可用: {flags}'
+print('OK: V100 (sm_70) 可用')
+"
 
 USER 1001
 
