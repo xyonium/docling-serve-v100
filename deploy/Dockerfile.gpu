@@ -8,8 +8,11 @@
 # 选 cpu 而不是 cu132 作底座：cu132 会先装进一整套 CUDA 13 的 nvidia-* 运行时
 #（约 3-4 GB），覆盖后这些包会变成孤儿留在镜像里，cu12/cu13 两套运行时并存。
 #
-# torch 版本：上游 lock 是 2.15，cu129 索引最高到 2.13.0，取最接近的 2.13.0。
-# 若端到端验证出问题，回退已验证过的 2.10.0（我们用它跑通过 vLLM 0.19.1）。
+# torch 版本：**必须用 2.13 以下**。实测 torch 2.13.0+cu129 的编译目标已是
+#   sm_75 sm_80 sm_86 sm_90 sm_100 sm_120
+# 即 Volta(sm_70) 已从 cu129 轮子里移除（不是只在 cu130 移除）。
+# torch 2.10.0+cu129 实测仍包含 sm_70，且我们在本机用它跑通了 vLLM 0.19.1。
+# 上游 lock 是 2.15，这里跨了 5 个 minor，属于已知偏差，必须做端到端验证。
 ARG BASE_IMAGE
 
 FROM ${BASE_IMAGE}
@@ -27,7 +30,7 @@ RUN uv pip install --python /opt/app-root/bin/python \
       --no-cache \
       --reinstall-package torch \
       --reinstall-package torchvision \
-      torch==2.13.0+cu129 torchvision==0.28.0+cu129
+      torch==2.10.0+cu129 torchvision==0.25.0+cu129
 
 # 自检。构建机没有 GPU，torch.cuda.get_arch_list() 会返回空列表，
 # 但编译进去的 arch 标志是静态可查的。
