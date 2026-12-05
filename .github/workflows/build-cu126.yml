@@ -80,5 +80,33 @@ jobs:
           docker run --rm --entrypoint python "ghcr.io/${IMAGE_REPOSITORY}:latest" -c \
             "import torch, docling; print('torch', torch.__version__); print('cuda', torch.version.cuda); print('archs', torch.cuda.get_arch_list())"
 
+      # 升级时最容易坏的地方：预设 JSON 的 schema 随 docling 版本变化。
+      # 用刚构建的镜像自身去校验，schema 一改这里立刻失败。
+      - name: Validate presets against this docling version
+        run: |
+          docker run --rm \
+            -v "$PWD/patch/deploy:/d:ro" \
+            --entrypoint python \
+            "ghcr.io/${IMAGE_REPOSITORY}:latest" \
+            /d/validate-presets.py --env-file /d/.env.example
+
+      # compose 里引用的镜像名/端口必须与仓库一致，防止改了一处忘另一处
+      - name: Sanity check compose
+        run: |
+          python3 - <<'EOF'
+          import re, sys
+          compose = open("patch/deploy/compose.yaml", encoding="utf-8").read()
+          env = open("patch/deploy/.env.example", encoding="utf-8").read()
+          problems = []
+          if "5001:5001" not in compose and "${DOCLING_BIND" not in compose:
+              problems.append("compose 没有暴露 5001 端口")
+          if "docling-serve-v100:latest" not in env:
+              problems.append(".env.example 的镜像名与仓库不符")
+          if "skip_special_tokens" not in open("patch/deploy/.env.example", encoding="utf-8").read():
+              problems.append(".env.example 未提醒 skip_special_tokens（DocTags 会被剥掉）")
+          print("\n".join(problems) or "compose/env 一致性检查通过")
+          sys.exit(1 if problems else 0)
+          EOF
+
       - name: Push
         run: docker push "ghcr.io/${IMAGE_REPOSITORY}:latest"

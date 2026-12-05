@@ -1,27 +1,23 @@
-# Arcane GitOps ready Compose stack for Docling Serve — thin client, all models on LocalAI
+# Arcane GitOps ready Compose stack for Docling Serve — 模型推理交给 LocalAI
 #
-# Prerequisites in Arcane:
+# 前置（Arcane）：
 #   1. Git Syncs -> Git Repositories -> Add Repository named `xyonium-docling`
 #      pointing to https://github.com/xyonium/docling-serve-v100
-#   2. Projects -> Create Project -> From Git Repo (or import deploy/arcane-gitops.json)
+#   2. Projects -> Create Project -> From Git Repo（或导入 deploy/arcane-gitops.json）
 #      - Branch: main
 #      - Compose File Path: deploy/compose.yaml
 #      - Sync Files: ON | Auto Sync: ON | Redeploy After Sync: ON
-#   3. Set LOCALAI_URL / 相关预设 in Arcane's Project -> Environment Variables
-#      (never commit secrets into Git). 参考 .env.example
+#   3. 按 .env.example 在 Arcane 项目里配置环境变量（密钥不要提交到 Git）
 #
-# Architecture:
+# 架构：
 #
-#   客户端 ──▶ docling-serve (CPU, 零权重)
-#                    │
-#                    └──整页图像──▶ LocalAI /v1/chat/completions
-#                                      └─▶ granite-docling-258M（按需加载/换出）
+#   客户端 ──▶ docling-serve (V100 GPU 镜像)
+#                │
+#                ├─ standard 流水线：版面/表格/OCR 在容器内跑（约 1.5 GB 显存）
+#                └─ vlm 流水线：整页图 ──▶ LocalAI /v1/chat/completions
+#                                             └─▶ granite-docling（vLLM）
 #
-#   docling 容器不再加载任何模型权重，显存占用 0；
-#   模型的加载与显存调度完全交给 LocalAI。
-#
-# Note: All variables use `${VAR-default}` (without colon) so explicitly setting an
-# empty value in Arcane / .env overrides the default instead of falling back to it.
+# 变量统一用 `${VAR-default}`（不带冒号），这样在 Arcane/.env 里显式设空也能覆盖默认值。
 
 services:
   docling-serve:
@@ -30,62 +26,60 @@ services:
     restart: unless-stopped
     security_opt:
       - no-new-privileges:true
-    cap_drop:
-      - ALL
     env_file:
       - path: .env
         required: false
+    # 对外端口与原部署保持一致
     ports:
-      - "${DOCLING_BIND-127.0.0.1:5001}:5001"
+      - "${DOCLING_BIND-5001}:5001"
     # 上游 CMD 是 `docling-tools models download --all && docling-serve run`，
-    # 会下载约 28 GB 的可选模型（含 Apple MLX 版、4B 视觉模型等）。
-    # 这里直接起服务，模型按需加载。
+    # 会拉取约 28 GB 可选模型（含 Apple MLX 版、4B 视觉模型）。这里直接起服务。
     entrypoint: ["docling-serve"]
     command: ["run"]
     environment:
-      # --- 运行设备 ---
-      # VLM 模式下容器不做推理，CPU 即可；CPU 镜像没有 CUDA 运行时，别设 cuda
+      USER: docling
+      LOGNAME: docling
+      HOME: /tmp
+
+      # --- 设备 ---
+      # V100 版镜像带 cu126 运行时；standard 流水线需要 GPU
       DOCLING_DEVICE: "${DOCLING_DEVICE-cuda}"
 
-      # --- 允许调用远程推理服务（LocalAI）；不设则 API 引擎直接抛异常 ---
+      # --- 模型缓存 ---
+      # 与镜像内 CMD 使用的路径一致；不设会退回容器内临时目录，重启即丢
+      DOCLING_SERVE_ARTIFACTS_PATH: "${DOCLING_ARTIFACTS_PATH-/opt/app-root/src/.cache/docling/models}"
+
+      # --- 远程推理 ---
       DOCLING_SERVE_ENABLE_REMOTE_SERVICES: "${DOCLING_SERVE_ENABLE_REMOTE_SERVICES-true}"
 
-      # --- 流水线选择 ---
-      # vlm: 整页交给多模态模型，容器零权重（本栈默认）
-      # 注意：latest-cpu 镜像不含 CUDA，standard 流水线只会在 CPU 上跑，会很慢
-      DOCLING_SERVE_DEFAULT_PIPELINE: "${DOCLING_SERVE_DEFAULT_PIPELINE-vlm}"
-      DOCLING_SERVE_ALLOWED_PIPELINES: "${DOCLING_SERVE_ALLOWED_PIPELINES-vlm}"
+      # --- 流水线 ---
+      # standard: 容器内跑版面/表格/OCR（默认，兼容现有用法）
+      # vlm:      整页交给 LocalAI 上的 granite-docling
+      DOCLING_SERVE_DEFAULT_PIPELINE: "${DOCLING_SERVE_DEFAULT_PIPELINE-standard}"
 
-      # --- VLM 预设：把整页图发给 LocalAI ---
+      # --- VLM 预设（vlm 流水线用） ---
       DOCLING_SERVE_DEFAULT_VLM_PRESET: "${DOCLING_SERVE_DEFAULT_VLM_PRESET-localai-granite}"
-      # 只允许 API 引擎，防止请求触发容器内加载权重
       DOCLING_SERVE_ALLOWED_VLM_ENGINES: '${DOCLING_SERVE_ALLOWED_VLM_ENGINES-["api"]}'
-      # 关闭自定义配置：客户端只能选预设，不能塞任意 URL
       DOCLING_SERVE_ALLOW_CUSTOM_VLM_CONFIG: "${DOCLING_SERVE_ALLOW_CUSTOM_VLM_CONFIG-false}"
-      # 预设 JSON —— 见 .env.example，必须整段放进环境变量
       DOCLING_SERVE_CUSTOM_VLM_PRESETS: '${DOCLING_SERVE_CUSTOM_VLM_PRESETS-}'
 
-      # --- 图片描述（可选）：同样走 LocalAI ---
+      # --- 图片描述预设（走 LocalAI 的通用 VLM） ---
       DOCLING_SERVE_ALLOW_CUSTOM_PICTURE_DESCRIPTION_CONFIG: "${DOCLING_SERVE_ALLOW_CUSTOM_PICTURE_DESCRIPTION_CONFIG-false}"
-      DOCLING_SERVE_CUSTOM_PICTURE_DESCRIPTION_PRESETS: '${DOCLING_SERVE_CUSTOM_PICTURE_DESCRIPTION_PRESETS-}'
       DOCLING_SERVE_DEFAULT_PICTURE_DESCRIPTION_PRESET: "${DOCLING_SERVE_DEFAULT_PICTURE_DESCRIPTION_PRESET-}"
+      DOCLING_SERVE_CUSTOM_PICTURE_DESCRIPTION_PRESETS: '${DOCLING_SERVE_CUSTOM_PICTURE_DESCRIPTION_PRESETS-}'
 
       # --- 资源与生命周期 ---
       DOCLING_SERVE_OPTIONS_CACHE_SIZE: "${DOCLING_SERVE_OPTIONS_CACHE_SIZE-1}"
       DOCLING_SERVE_ENG_LOC_NUM_WORKERS: "${DOCLING_SERVE_ENG_LOC_NUM_WORKERS-1}"
       DOCLING_SERVE_ENG_LOC_SHARE_MODELS: "true"
-      DOCLING_SERVE_MAX_SYNC_WAIT: "${DOCLING_SERVE_MAX_SYNC_WAIT-300}"
-      DOCLING_SERVE_IDLE_UNLOAD_SECONDS: "${DOCLING_SERVE_IDLE_UNLOAD_SECONDS-60}"
-
-      # --- 其它 ---
+      DOCLING_SERVE_MAX_SYNC_WAIT: "${DOCLING_SERVE_MAX_SYNC_WAIT-3600}"
       DOCLING_SERVE_ENABLE_UI: "${DOCLING_SERVE_ENABLE_UI-true}"
       DOCLING_SERVE_ENABLE_MANAGEMENT_ENDPOINTS: "${DOCLING_SERVE_ENABLE_MANAGEMENT_ENDPOINTS-true}"
       OMP_NUM_THREADS: "${DOCLING_CPUS-4}"
       MKL_NUM_THREADS: "${DOCLING_CPUS-4}"
 
     volumes:
-      # 模型缓存单独成卷，不与 open-webui 的缓存混在一起；
-      # 若之后要与 MinerU 共用，改挂同一个卷即可
+      # 模型缓存独立成卷，避免与 open-webui 的缓存混用后被误删
       - ${DOCLING_CACHE_VOLUME-docling_cache}:/opt/app-root/src/.cache
 
     deploy:
