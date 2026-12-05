@@ -1,4 +1,4 @@
-name: Build Docling Serve CU126 (V100)
+name: Build Docling Serve (CPU thin client)
 
 on:
   workflow_dispatch: # Allows you to manually trigger the build with a button click
@@ -42,9 +42,10 @@ jobs:
           context: .
           file: Containerfile
           push: true
-          tags: ghcr.io/${{ env.IMAGE_REPOSITORY }}:latest
+          # CPU 版：VLM 流水线把推理交给 LocalAI，容器本身不用 CUDA
+          tags: ghcr.io/${{ env.IMAGE_REPOSITORY }}:latest-cpu
           platforms: linux/amd64
           build-args: |
-            UV_SYNC_EXTRA_ARGS=--no-group pypi --group cu126
+            UV_SYNC_EXTRA_ARGS=--no-group pypi --group cpu
           cache-from: type=gha
           cache-to: type=gha,mode=max
