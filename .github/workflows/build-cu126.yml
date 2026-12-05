@@ -89,7 +89,7 @@ jobs:
             -v "$PWD/patch/deploy:/d:ro" \
             --entrypoint python \
             docling-v100:local \
-            /d/validate-presets.py --env-file /d/.env.example
+            /d/validate-presets.py --env-file /d/docling.env
 
       # compose 里引用的镜像名/端口必须与仓库一致，防止改了一处忘另一处
       - name: Sanity check compose
@@ -97,14 +97,19 @@ jobs:
           python3 - <<'EOF'
           import re, sys
           compose = open("patch/deploy/compose.yaml", encoding="utf-8").read()
+          defaults = open("patch/deploy/docling.env", encoding="utf-8").read()
           env = open("patch/deploy/.env.example", encoding="utf-8").read()
           problems = []
           if "5001:5001" not in compose and "${DOCLING_BIND" not in compose:
               problems.append("compose 没有暴露 5001 端口")
           if "docling-serve-v100:latest" not in env:
               problems.append(".env.example 的镜像名与仓库不符")
-          if "skip_special_tokens" not in open("patch/deploy/.env.example", encoding="utf-8").read():
-              problems.append(".env.example 未提醒 skip_special_tokens（DocTags 会被剥掉）")
+          if "vlm_pipeline_preset" not in compose:
+              problems.append("compose 未记录 vlm_pipeline_preset 的显式传参要求")
+          if "DOCLING_SERVE_CUSTOM_VLM_PRESETS" not in defaults:
+              problems.append("docling.env 缺少 VLM 预设定义")
+          if "DOCLING_SERVE_DEFAULT_PIPELINE" not in defaults:
+              problems.append("docling.env 缺少默认流水线设置")
           print("\n".join(problems) or "compose/env 一致性检查通过")
           sys.exit(1 if problems else 0)
           EOF

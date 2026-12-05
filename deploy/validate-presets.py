@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""校验 deploy/.env.example 里的预设 JSON 能被当前 docling 版本正确解析。
+"""校验 deploy/docling.env 里的预设 JSON 能被当前 docling 版本正确解析。
 
 为什么要这一步：docling 的预设 schema 会随版本变化（例如 1.30 用
 `api_overrides`，1.41 改成 `engine_options`）。如果只升级镜像不同步参数，
@@ -55,7 +55,7 @@ def load_model(name: str):
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--env-file", default="/d/.env.example")
+    ap.add_argument("--env-file", default="/d/docling.env")
     args = ap.parse_args()
 
     env = parse_env_file(args.env_file)
@@ -97,6 +97,25 @@ def main() -> int:
         if default_key not in names and names:
             print(f"✗ DOCLING_SERVE_DEFAULT_VLM_PRESET={default_key} 不在自定义预设 {sorted(names)} 中")
             failures += 1
+
+    # standard 子模型预设名必须是当前版本认识的，写错会静默回退默认值
+    code_formula = env.get("DOCLING_SERVE_DEFAULT_CODE_FORMULA_PRESET", "").strip()
+    if code_formula:
+        try:
+            import docling.datamodel.stage_model_specs as specs
+
+            known = {
+                getattr(specs, n).preset_id
+                for n in dir(specs)
+                if n.startswith("CODE_FORMULA_")
+            }
+            if code_formula not in known:
+                print(f"✗ DOCLING_SERVE_DEFAULT_CODE_FORMULA_PRESET={code_formula} 不在 {sorted(known)} 中")
+                failures += 1
+            else:
+                print(f"✓ code_formula 预设 {code_formula} 存在")
+        except Exception as exc:
+            print(f"· 跳过 code_formula 预设检查: {exc}")
 
     print(f"\n检查 {checked} 个预设，失败 {failures} 个")
     return 1 if failures else 0

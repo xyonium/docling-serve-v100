@@ -1,0 +1,51 @@
+# Docling Serve — V100 部署栈
+
+模型推理统一交给 LocalAI，docling 容器本身只保留 standard 流水线需要的专用模型。
+
+## 两条流水线
+
+| 流水线 | 用途 | 实测（V100，NVIDIA SLA p1） |
+| --- | --- | --- |
+| `standard`（默认） | 原生 PDF：直读字符流，金额/编号零幻觉 | 4–6 秒/页，5267 字 |
+| `vlm`（按需） | 扫描件、无线合并表、密集公式 | 58–60 秒/页，5271 字 |
+
+standard 内部：版面 heron(RT-DETR) + 表格 TableFormer(accurate) + OCR RapidOCR + 公式 CodeFormulaV2。
+vlm 内部：整页图发给 LocalAI 上的 MinerU 2.5 Pro（vLLM），docling 不加载权重。
+
+## 调用方式
+
+```bash
+# standard（默认，不传 pipeline 即可）
+curl -X POST http://host:5001/v1/convert/file -F "files=@a.pdf"
+
+# vlm —— 必须显式带预设名
+curl -X POST http://host:5001/v1/convert/file \
+  -F "files=@a.pdf" -F "pipeline=vlm" -F "vlm_pipeline_preset=localai-mineru"
+```
+
+> ⚠ docling-serve 1.41 在只传 `pipeline=vlm` 时**不会**套用服务端默认预设，
+> 而是回退到内置的 granite-docling 本地权重（会下载并在容器内推理）。
+> 必须显式传 `vlm_pipeline_preset`。
+
+多页或大文档请走异步接口 `/v1/convert/file/async` + `/v1/status/poll/{task_id}`，
+同步接口单页约 60 秒，容易撞超时。
+
+## 为什么 VLM 选 MinerU 而不是 granite-docling
+
+1. granite-docling-258M 官方标注中文为 experimental
+2. 它在不支持 BF16 的卡上必须 fp32，V100 上要 56 秒/页
+3. MinerU 2.5 Pro 中文/表格/公式强，vLLM 0.19.1 原生支持
+
+## 镜像
+
+`ghcr.io/xyonium/docling-serve-v100:latest` = 上游 docling-serve 1.41 + torch 2.14.1+cu126。
+
+- 上游只保留 cu132 依赖组（CUDA 13.2），而 PyTorch cu130+ 不含 sm_70，V100 跑不了
+- cu126 分支按官方公告支持 Volta 到 2.14（2.15 起不再发 CUDA 12.6 轮子）
+- 构建期断言 `sm_70` 在编译目标里，缺了直接失败
+
+## 升级注意
+
+`deploy/docling.env` 里的预设 JSON 会随 docling 版本变 schema（1.30 的 `api_overrides`
+在 1.41 已改成 `engine_options`）。CI 会用镜像自身的 pydantic 模型校验这些预设，
+schema 不兼容时构建直接失败。
