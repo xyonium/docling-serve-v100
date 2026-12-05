@@ -8,11 +8,13 @@
 # 选 cpu 而不是 cu132 作底座：cu132 会先装进一整套 CUDA 13 的 nvidia-* 运行时
 #（约 3-4 GB），覆盖后这些包会变成孤儿留在镜像里，cu12/cu13 两套运行时并存。
 #
-# torch 版本：**必须用 2.13 以下**。实测 torch 2.13.0+cu129 的编译目标已是
-#   sm_75 sm_80 sm_86 sm_90 sm_100 sm_120
-# 即 Volta(sm_70) 已从 cu129 轮子里移除（不是只在 cu130 移除）。
-# torch 2.10.0+cu129 实测仍包含 sm_70，且我们在本机用它跑通了 vLLM 0.19.1。
-# 上游 lock 是 2.15，这里跨了 5 个 minor，属于已知偏差，必须做端到端验证。
+# torch 版本：走 **cu126** 而不是 cu129。
+#   - CUDA 12.9 对 V100(Volta) 没有任何额外优化，cu126 与 cu129 在 V100 上性能一致
+#   - 实测 torch 2.13.0+cu129 的编译目标已是 sm_75 sm_80 ... 不含 sm_70；
+#     cu129 这一支提前放弃了 Volta
+#   - PyTorch 官方公告：2.15 起不再发布 CUDA 12.6 轮子，即 2.14 是最后一个
+#     带 Volta 预编译的版本 —— 取 2.14.1+cu126，离上游 lock(2.15) 只差一个 minor
+# 参考：https://dev-discuss.pytorch.org/t/notice-cuda-12-6-wheels-will-no-longer-be-published-from-pytorch-2-15-drops-maxwell-pascal-volta/3432
 ARG BASE_IMAGE
 
 FROM ${BASE_IMAGE}
@@ -26,11 +28,11 @@ USER 0
 # 否则 uv pip 会按 VIRTUAL_ENV/.venv 的规则装到别处。
 # 用 --reinstall-package 只换这两个包，不用 --force-reinstall（那会连带重装依赖集合）。
 RUN uv pip install --python /opt/app-root/bin/python \
-      --index-url https://download.pytorch.org/whl/cu129 \
+      --index-url https://download.pytorch.org/whl/cu126 \
       --no-cache \
       --reinstall-package torch \
       --reinstall-package torchvision \
-      torch==2.10.0+cu129 torchvision==0.25.0+cu129
+      torch==2.14.1+cu126 torchvision==0.29.1+cu126
 
 # 自检。构建机没有 GPU，torch.cuda.get_arch_list() 会返回空列表，
 # 但编译进去的 arch 标志是静态可查的。
