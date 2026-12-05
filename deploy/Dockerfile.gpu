@@ -1,0 +1,33 @@
+# 给 docling-serve 的 CPU 构建结果补上 V100 可用的 CUDA 运行时。
+#
+# 背景：上游 Containerfile 用 Python 3.14 + 依赖组（pypi/cpu/cu132）构建。
+# 其中 cu132 = CUDA 13.2，PyTorch 的 cu130+ 轮子不再包含 sm_70，V100 跑不了。
+# 所以基础镜像用 `--group cpu` 构建（不装 CUDA torch），再在这一层换成
+# cu129 的 torch —— CUDA 12.9 仍然支持 Volta，且 cu129 有 cp314 轮子。
+#
+# torch 2.10.0+cu129 / torchvision 0.25.0+cu129 是本机 vLLM 后端验证过的组合
+# （3×V100-SXM3，驱动 575）。换版本前请先确认目标版本仍包含 sm_70：
+#   docker run --rm <image> python -c "import torch;print(torch.cuda.get_arch_list())"
+ARG BASE_IMAGE
+
+FROM ${BASE_IMAGE}
+
+USER 0
+
+# 只替换 torch 两个包，其余依赖保持上游解析结果
+RUN if command -v uv >/dev/null 2>&1; then \
+      uv pip install --no-cache --force-reinstall \
+        --index-url https://download.pytorch.org/whl/cu129 \
+        torch==2.10.0+cu129 torchvision==0.25.0+cu129; \
+    else \
+      python -m pip install --no-cache-dir --force-reinstall \
+        --index-url https://download.pytorch.org/whl/cu129 \
+        torch==2.10.0+cu129 torchvision==0.25.0+cu129; \
+    fi
+
+# 自检：确认构建产物确实带 sm_70，否则 V100 上会在第一次推理时炸
+RUN python -c "import torch; archs = torch.cuda.get_arch_list(); print('arch list:', archs); assert any(a.startswith('sm_70') for a in archs), 'CUDA 运行时缺少 sm_70，V100 不可用'"
+
+USER 1001
+
+LABEL org.opencontainers.image.description="Docling Serve (CPU deps) + PyTorch cu129 for Tesla V100"

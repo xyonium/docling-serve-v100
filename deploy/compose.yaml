@@ -1,0 +1,91 @@
+# Arcane GitOps ready Compose stack for Docling Serve — thin client, all models on LocalAI
+#
+# Prerequisites in Arcane:
+#   1. Git Syncs -> Git Repositories -> Add Repository named `xyonium-docling`
+#      pointing to https://github.com/xyonium/docling-serve-v100
+#   2. Projects -> Create Project -> From Git Repo (or import deploy/arcane-gitops.json)
+#      - Branch: main
+#      - Compose File Path: deploy/compose.yaml
+#      - Sync Files: ON | Auto Sync: ON | Redeploy After Sync: ON
+#   3. Set LOCALAI_URL / 相关预设 in Arcane's Project -> Environment Variables
+#      (never commit secrets into Git). 参考 .env.example
+#
+# Architecture:
+#
+#   客户端 ──▶ docling-serve (CPU, 零权重)
+#                    │
+#                    └──整页图像──▶ LocalAI /v1/chat/completions
+#                                      └─▶ granite-docling-258M（按需加载/换出）
+#
+#   docling 容器不再加载任何模型权重，显存占用 0；
+#   模型的加载与显存调度完全交给 LocalAI。
+#
+# Note: All variables use `${VAR-default}` (without colon) so explicitly setting an
+# empty value in Arcane / .env overrides the default instead of falling back to it.
+
+services:
+  docling-serve:
+    image: ${DOCLING_IMAGE-ghcr.io/xyonium/docling-serve-v100:latest-cpu}
+    container_name: ${DOCLING_CONTAINER_NAME-docling-serve}
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    env_file:
+      - path: .env
+        required: false
+    ports:
+      - "${DOCLING_BIND-127.0.0.1:5001}:5001"
+    environment:
+      # --- 运行设备 ---
+      # VLM 模式下容器不做推理，CPU 即可；CPU 镜像没有 CUDA 运行时，别设 cuda
+      DOCLING_DEVICE: "${DOCLING_DEVICE-cpu}"
+
+      # --- 允许调用远程推理服务（LocalAI）；不设则 API 引擎直接抛异常 ---
+      DOCLING_SERVE_ENABLE_REMOTE_SERVICES: "${DOCLING_SERVE_ENABLE_REMOTE_SERVICES-true}"
+
+      # --- 流水线选择 ---
+      # vlm: 整页交给多模态模型，容器零权重（本栈默认）
+      # 注意：latest-cpu 镜像不含 CUDA，standard 流水线只会在 CPU 上跑，会很慢
+      DOCLING_SERVE_DEFAULT_PIPELINE: "${DOCLING_SERVE_DEFAULT_PIPELINE-vlm}"
+      DOCLING_SERVE_ALLOWED_PIPELINES: "${DOCLING_SERVE_ALLOWED_PIPELINES-vlm}"
+
+      # --- VLM 预设：把整页图发给 LocalAI ---
+      DOCLING_SERVE_DEFAULT_VLM_PRESET: "${DOCLING_SERVE_DEFAULT_VLM_PRESET-localai-granite}"
+      # 只允许 API 引擎，防止请求触发容器内加载权重
+      DOCLING_SERVE_ALLOWED_VLM_ENGINES: '${DOCLING_SERVE_ALLOWED_VLM_ENGINES-["api"]}'
+      # 关闭自定义配置：客户端只能选预设，不能塞任意 URL
+      DOCLING_SERVE_ALLOW_CUSTOM_VLM_CONFIG: "${DOCLING_SERVE_ALLOW_CUSTOM_VLM_CONFIG-false}"
+      # 预设 JSON —— 见 .env.example，必须整段放进环境变量
+      DOCLING_SERVE_CUSTOM_VLM_PRESETS: '${DOCLING_SERVE_CUSTOM_VLM_PRESETS-}'
+
+      # --- 图片描述（可选）：同样走 LocalAI ---
+      DOCLING_SERVE_ALLOW_CUSTOM_PICTURE_DESCRIPTION_CONFIG: "${DOCLING_SERVE_ALLOW_CUSTOM_PICTURE_DESCRIPTION_CONFIG-false}"
+      DOCLING_SERVE_CUSTOM_PICTURE_DESCRIPTION_PRESETS: '${DOCLING_SERVE_CUSTOM_PICTURE_DESCRIPTION_PRESETS-}'
+      DOCLING_SERVE_DEFAULT_PICTURE_DESCRIPTION_PRESET: "${DOCLING_SERVE_DEFAULT_PICTURE_DESCRIPTION_PRESET-}"
+
+      # --- 资源与生命周期 ---
+      DOCLING_SERVE_OPTIONS_CACHE_SIZE: "${DOCLING_SERVE_OPTIONS_CACHE_SIZE-1}"
+      DOCLING_SERVE_ENG_LOC_NUM_WORKERS: "${DOCLING_SERVE_ENG_LOC_NUM_WORKERS-1}"
+      DOCLING_SERVE_ENG_LOC_SHARE_MODELS: "true"
+      DOCLING_SERVE_MAX_SYNC_WAIT: "${DOCLING_SERVE_MAX_SYNC_WAIT-300}"
+      DOCLING_SERVE_IDLE_UNLOAD_SECONDS: "${DOCLING_SERVE_IDLE_UNLOAD_SECONDS-60}"
+
+      # --- 其它 ---
+      DOCLING_SERVE_ENABLE_UI: "${DOCLING_SERVE_ENABLE_UI-true}"
+      DOCLING_SERVE_ENABLE_MANAGEMENT_ENDPOINTS: "${DOCLING_SERVE_ENABLE_MANAGEMENT_ENDPOINTS-true}"
+      OMP_NUM_THREADS: "${DOCLING_CPUS-4}"
+      MKL_NUM_THREADS: "${DOCLING_CPUS-4}"
+
+    deploy:
+      resources:
+        limits:
+          cpus: "${DOCLING_CPUS-4}"
+
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:5001/health || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 90s

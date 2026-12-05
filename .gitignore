@@ -1,0 +1,5 @@
+
+# Arcane / 本地环境变量
+.env
+models/
+hf-cache/

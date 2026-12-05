@@ -1,0 +1,15 @@
+name: granite-docling-258m
+backend: llama-cpp
+known_usecases:
+    - chat
+parameters:
+    # 相对 /models 的路径；llama.cpp 会把 BF16 权重转成 FP16 在 V100 上运行
+    model: granite-docling/granite-docling-258M-BF16.gguf
+mmproj: granite-docling/mmproj-model-f16.gguf
+context_size: 16384
+f16: true
+options:
+    - no_repeat_ngram_size:0
+template:
+    # 必须用模型自带模板，否则图像占位符不会被注入
+    use_tokenizer_template: true
