@@ -18,6 +18,7 @@ import sys
 DEFAULTS = {
     "DOCLING_SERVE_CUSTOM_VLM_PRESETS": "VlmConvertOptions",
     "DOCLING_SERVE_CUSTOM_PICTURE_DESCRIPTION_PRESETS": "PictureDescriptionVlmEngineOptions",
+    "DOCLING_SERVE_CUSTOM_CHART_EXTRACTION_PRESETS": "ChartExtractionVlmEngineOptions",
 }
 
 
