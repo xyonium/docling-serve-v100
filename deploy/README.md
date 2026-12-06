@@ -128,13 +128,44 @@ v2 把 6 列切成 8 列，数值散落到错误单元格，还出现重复（9,
 | --- | --- | ---: |
 | 本地 `codeformulav2` | `A t t e n t i o n ( Q , K , V ) = \text {softmax} ( ... ) V & & ( 1 )` | 20.1 s |
 | LocalAI `granite-vision-4.1-4b` | `A t t e n t i o n ... \tag { 1 }` | 16.1 s |
-| **LocalAI `MinerU2.5-Pro`** | `\text{Attention}(Q, K, V) = \text{softmax}(...)V \tag{1}` | 22.2 s |
+| **LocalAI `MinerU2.5-Pro`** + `expansion_factor=0.08` | `\operatorname{Attention}(Q, K, V) = \operatorname{softmax} \left(\frac{QK^T}{\sqrt{d_k}}\right) V \tag{1}` | 26.0 s |
 
 **MinerU 是唯一没有单字符拆分的**，公式编号也是正确的 `\tag{1}`。
 已把 `DOCLING_SERVE_DEFAULT_CODE_FORMULA_PRESET` 指向自定义预设 `localai_formula`（engine_type=api）。
 
-单字符拆分与精度无关：`codeformulav2` 改成 fp32 后输出与 bf16 完全一致；
-`scale=3.0 / expansion_factor=0.05` 只能消掉 `& &` 杂讯，拆分依旧。
+### 单字符拆分的根因（已查实）
+
+**训练数据格式**，不是精度或参数问题。`codeformulav2` 和 `granite_docling`
+都在 `docling-project/SynthFormulaNet` 上训练，该数据集卡明确写着：
+
+> Each formula has been normalized so that each LaTeX symbol is separated by a space.
+
+官方 [issue #2374](https://github.com/docling-project/docling/issues/2374)
+用同一篇《Attention Is All You Need》复现了几乎一样的输出；
+[PR #2383](https://github.com/docling-project/docling/pull/2383) 维护者确认
+"the training data was intentionally standardized in that way"，该 PR
+提的 regex 清理**未合并且已关闭**。
+
+配套的源码事实（docling v2.155.0）：
+- `CodeFormulaVlmModel._get_prompt()` 硬编码发 `<formula>`/`<code>`，
+  **忽略 `model_spec.prompt`**——所以给 API 预设写 prompt 实际不生效
+- `max_new_tokens` 固定 2048（预设里的 4096/8192 不起作用）
+- `options.scale` 被忽略，实际固定 `images_scale=1.67`（=120 DPI，对齐训练分辨率）
+- `expansion_factor` 是唯一有效可调的裁剪参数，官方 enrichments 文档
+  推荐 `0.08` 用于降噪
+- CodeFormulaV2 没有官方量化版，631 MB 就是 BF16 checkpoint 本身
+
+### VLM 流水线也能出好公式，但慢 17 倍
+
+`pipeline=vlm` + `localai-mineru` 走 MinerU 原生两阶段（第二阶段就是
+`"\nFormula Recognition:"`），第 1-8 页结果：
+
+```
+\[\text {Attention} (Q, K, V) = \text {softmax} (\frac {Q K ^ {T}}{\sqrt {d _ {k}}}) V \tag {1}\]
+```
+
+质量相当，但 **382 秒 / 8 页（48 秒/页）**，而 standard + 公式增强只要 26 秒。
+所以数学文档密集时，仍推荐 standard 管线 + 本预设。
 
 
 ```
