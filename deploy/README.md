@@ -215,3 +215,43 @@ docling 自带的 whisper 模型未安装。实测走 **qwen-asr → VTT → doc
 
 `DOCLING_SERVE_ENG_LOC_NUM_WORKERS=2` 可正常启动和转换，但实测无性能收益：
 并发 2 篇 8 页论文，1 worker 和 2 worker 都是 10 秒。瓶颈在单页处理，不在并发度。
+
+### 公式增强的两个已知缺陷（P0，配置层无法修复）
+
+子代理审核 + 实测确认，走 API 调 MinerU 时有两条硬缺陷：
+
+**① 模型输出自带 `\[ ... \]`，docling 不剥离，导致导出损坏**
+
+Markdown 实际输出是嵌套的：
+
+```
+$$\[\operatorname{Attention}(Q, K, V) = ... \tag {1}\]$$
+```
+
+HTML 导出更严重，`\[` 变成 MathML 里的字面元素：
+
+```html
+<mrow><mi>\[</mi><mo>Attention</mo>...
+```
+
+单页 8 页文档里有 12 处。原因是 `CodeFormulaVlmModel._post_process()` 只删
+`</code>` / `</formula>` / `<loc_...>`，不调用 docling 已有的
+`strip_math_delimiters()`（那个函数只有 nemotron/lightonocr 等原生适配器在用）。
+`\tag{1}` 同理不会被清洗，会作为公式体的一部分进入渲染。
+
+试过用 system prompt 抑制，无效——MinerU 对裸 `<formula>` 稳定输出 `\[\mathbf{A}\]`。
+
+**② 裸 `<formula>` 让模型越界，把正文吃进公式**
+
+实测有一条公式输出 `\mathrm{wherehead_{i}=Attention(...)}` ——
+把正文的 "where" 和下一行的 `head_i = ...` 粘成了一个 `\mathrm{}`。
+这不是渲染问题，是内容错误。根因是 `_get_prompt()` 硬编码 `<formula>`，
+而这是 CodeFormulaV2/Granite-Docling 的控制 token，不是 MinerU 的指令格式。
+
+**可选修法**（都需权衡，未实施）：
+
+| 方案 | 效果 | 代价 |
+| --- | --- | --- |
+| 加剥离代理（LocalAI 前面 30 行 FastAPI，去掉 `\[ \]` 和 `\tag{}`） | 彻底修复 ①② 的分隔符部分 | 多一个容器 |
+| 换官方 `granite_docling` 预设 | 官方路径，`_post_process` 天然干净 | 258M 精度低，且输出带 SynthFormulaNet 的空格 |
+| 关闭公式增强，公式留图 | 不损坏 | Markdown 只剩 `<!-- formula-not-decoded -->`，只有 HTML 会回退成图片 |
