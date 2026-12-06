@@ -19,6 +19,7 @@ DEFAULTS = {
     "DOCLING_SERVE_CUSTOM_VLM_PRESETS": "VlmConvertOptions",
     "DOCLING_SERVE_CUSTOM_PICTURE_DESCRIPTION_PRESETS": "PictureDescriptionVlmEngineOptions",
     "DOCLING_SERVE_CUSTOM_CHART_EXTRACTION_PRESETS": "ChartExtractionVlmEngineOptions",
+    "DOCLING_SERVE_CUSTOM_CODE_FORMULA_PRESETS": "CodeFormulaVlmOptions",
 }
 
 
@@ -114,6 +115,9 @@ def main() -> int:
                 for n in dir(specs)
                 if n.startswith("CODE_FORMULA_")
             }
+            custom = env.get("DOCLING_SERVE_CUSTOM_CODE_FORMULA_PRESETS", "").strip()
+            custom_names = set(json.loads(custom).keys()) if custom else set()
+            known = known | custom_names
             if code_formula not in known:
                 print(f"✗ DOCLING_SERVE_DEFAULT_CODE_FORMULA_PRESET={code_formula} 不在 {sorted(known)} 中")
                 failures += 1
