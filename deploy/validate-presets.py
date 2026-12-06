@@ -19,6 +19,7 @@ DEFAULTS = {
     "DOCLING_SERVE_CUSTOM_VLM_PRESETS": "VlmConvertOptions",
     "DOCLING_SERVE_CUSTOM_PICTURE_DESCRIPTION_PRESETS": "PictureDescriptionVlmEngineOptions",
     "DOCLING_SERVE_CUSTOM_CHART_EXTRACTION_PRESETS": "ChartExtractionVlmEngineOptions",
+    "DOCLING_SERVE_CUSTOM_CHUNKING_PRESETS": "HybridChunkerOptions",
 }
 
 
@@ -35,6 +36,10 @@ def parse_env_file(path: str) -> dict[str, str]:
 
 
 def load_model(name: str):
+    if name == "HybridChunkerOptions":
+        from docling_jobkit.convert.chunking import HybridChunkerOptions
+
+        return HybridChunkerOptions
     from docling.datamodel import pipeline_options as po
 
     model = getattr(po, name, None)
