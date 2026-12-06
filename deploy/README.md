@@ -120,18 +120,32 @@ v2 把 6 列切成 8 列，数值散落到错误单元格，还出现重复（9,
 
 ### 已知问题
 
-**① 公式 LaTeX 有字符间空格**
+**① 公式 LaTeX 有字符间空格（已排查，非精度问题）**
 
 ```
 $$A t t e n t i o n ( Q , K , V ) = \text {softmax} ( \frac { Q K ^ { T } } { \sqrt { d _ { k } } } ) V$$
 ```
 
-结构正确，但标识符被拆成单字符。推测与 V100 无 BF16、`codeformulav2` 走 bf16 模拟推理有关。
-需要时可在后处理里合并 `\text{}` 外的多余空格。
+**已把预设改成 fp32 复测，输出与 bf16 完全一致**，所以不是 V100 无 BF16 导致的模拟推理问题。
 
-**② 图片导出（`include_images=true`）没生效**
+真实原因：模型对斜体数学字形的 OCR 行为。同一篇论文里
+`Concat` / `FFN` / `softmax` / `cos` 都完整，只有 `Attention` / `head`
+被拆成单字符。属于模型特性，需要下游做正则合并。
 
-md 里既没有 base64 图也没有 `![](...)`，可能需要配合 `image_export_mode`。
+尽管如此，仍保留 `codeformula_fp32` 预设：V100 是 sm_70，没有 BF16 硬件，
+跑 bf16 会走 PyTorch 的模拟路径，fp32 至少是确定性的正确路径。
+
+**② 图片导出：需要显式设 `image_export_mode`**
+
+默认 `placeholder` 只输出 `<!-- image -->`。实测（含图文档，单页）：
+
+| 模式 | md 字符 | 效果 |
+| --- | ---: | --- |
+| `placeholder`（默认） | 1609 | `<!-- image -->` |
+| `embedded` | 47321 | base64 内嵌，2 张图 |
+| `referenced` | 1763 | `![](引用)`，2 张图 |
+
+要插图就传 `image_export_mode=embedded`（体积会大幅增加）或 `referenced`。
 
 **③ VLM 流水线下图片描述为空**
 
