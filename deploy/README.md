@@ -98,3 +98,60 @@ v2 把 6 列切成 8 列，数值散落到错误单元格，还出现重复（9,
 **结论：保持 `tableformer_v1_accurate`，不要切 v2。**
 （`tableformer_v2` 的权重不在默认 artifacts 里，需要
 `docling-tools models download tableformerv2` 单独下载 201 MB。）
+
+## 功能验证清单（2026-12-06 实测）
+
+### 已验证可用
+
+| 功能 | 结果 | 备注 |
+| --- | --- | --- |
+| 输入 PDF / DOCX / XLSX / PPTX / HTML / MD / PNG | ✅ | 7 种全部成功，表格都能提取 |
+| standard 流水线 | ✅ | 6 秒/页 |
+| vlm 流水线（MinerU） | ✅ | 57 秒/页 |
+| OCR | ✅ | 扫描件 5/5 字段正确（跑在 CPU） |
+| 表格结构 | ✅ | v1_accurate 优于 v2 |
+| 图片描述 | ✅ | standard 下正常 |
+| 图表提取 | ✅ | CSV 数值全对 |
+| **公式增强** | ✅ | arXiv 论文 15 页提取出 6 条 LaTeX |
+| **代码增强** | ✅ | 代码块识别为 code，换行缩进保留 |
+| chunking | ✅ | hierarchical |
+| 异步接口 | ✅ | `/v1/convert/file/async` + 轮询 |
+| 批量转换 | ✅ | 多文件返回 `converted_docs.zip` |
+
+### 已知问题
+
+**① 公式 LaTeX 有字符间空格**
+
+```
+$$A t t e n t i o n ( Q , K , V ) = \text {softmax} ( \frac { Q K ^ { T } } { \sqrt { d _ { k } } } ) V$$
+```
+
+结构正确，但标识符被拆成单字符。推测与 V100 无 BF16、`codeformulav2` 走 bf16 模拟推理有关。
+需要时可在后处理里合并 `\text{}` 外的多余空格。
+
+**② 图片导出（`include_images=true`）没生效**
+
+md 里既没有 base64 图也没有 `![](...)`，可能需要配合 `image_export_mode`。
+
+**③ VLM 流水线下图片描述为空**
+
+standard 下正常；VLM 模式下描述 0 字。VLM 本身已把整页当图读，描述属于额外增强，
+暂不视为阻塞问题。
+
+**④ 内嵌为图片的公式不会被识别为 formula**
+
+用 matplotlib 渲染成 PNG 再嵌入 PDF 的公式，版面模型判为 `picture`，
+CodeFormulaV2 不会处理。只有矢量排版的公式才会触发。
+
+### 音频
+
+docling 自带的 whisper 模型未安装。实测走 **qwen-asr → VTT → docling** 可行：
+
+```
+60 秒会议音频 → LocalAI qwen3-asr-batched（12.2 秒，256 字）→ VTT → docling 输出分段正文
+```
+
+### 多 worker
+
+`DOCLING_SERVE_ENG_LOC_NUM_WORKERS=2` 可正常启动和转换，但实测无性能收益：
+并发 2 篇 8 页论文，1 worker 和 2 worker 都是 10 秒。瓶颈在单页处理，不在并发度。
