@@ -216,42 +216,45 @@ docling 自带的 whisper 模型未安装。实测走 **qwen-asr → VTT → doc
 `DOCLING_SERVE_ENG_LOC_NUM_WORKERS=2` 可正常启动和转换，但实测无性能收益：
 并发 2 篇 8 页论文，1 worker 和 2 worker 都是 10 秒。瓶颈在单页处理，不在并发度。
 
-### 公式增强的两个已知缺陷（P0，配置层无法修复）
+### 公式增强的 `\[ ... \]` 包裹问题已修复（在后端解决）
 
-子代理审核 + 实测确认，走 API 调 MinerU 时有两条硬缺陷：
+**现象**：走 API 调 MinerU 时，模型给公式自带一层 `\[ ... \]`，
+docling 的 `_post_process()` 不剥离，于是 Markdown 变成嵌套
+`$$\[...\]$$`，HTML/MathML 里 `\[` 变成字面 `<mi>` 元素（8 页文档 12 处）。
 
-**① 模型输出自带 `\[ ... \]`，docling 不剥离，导致导出损坏**
+**这不是自定义后端不匹配**：
+- `vllm-mineru/backend.py` 只是 vLLM 的 gRPC 封装，patch 全在采样层
+  （logits processor、skip_special_tokens），从不改文本
+- docling 官方 MinerU 适配器 `mineru_utils.py` 也是原样收下
+  （`text = (region.content or "").strip()`）
+- 所以 `\[ ... \]` 是模型自己的输出约定，官方路线同样存在
 
-Markdown 实际输出是嵌套的：
+**修复位置：后端 `backend.py`，带条件**
 
+只对 docling 富化路径生效——判据是 prompt 里含 `<formula>` / `<code>`：
+
+```python
+if content and _ENRICH_TAG_RE.search(prompt or ""):
+    content = _strip_enrichment_wrappers(content)   # 剥外层 \[ ... \] 或 ``` 围栏
 ```
-$$\[\operatorname{Attention}(Q, K, V) = ... \tag {1}\]$$
-```
 
-HTML 导出更严重，`\[` 变成 MathML 里的字面元素：
+MinerU 自己的路线发的是 `"\nLayout Detection:"` / `"\nFormula Recognition:"` /
+`"\nText Recognition:"`，不含这两个标签，因此**完全不受影响**
+（已实测 VLM 管线 2 页正常输出 3164 字）。
 
-```html
-<mrow><mi>\[</mi><mo>Attention</mo>...
-```
+修复后实测：MD 与 HTML 里 `\[` 均为 0 处，公式为
+`$$\operatorname{Attention}(...) \tag{1}$$`。
 
-单页 8 页文档里有 12 处。原因是 `CodeFormulaVlmModel._post_process()` 只删
-`</code>` / `</formula>` / `<loc_...>`，不调用 docling 已有的
-`strip_math_delimiters()`（那个函数只有 nemotron/lightonocr 等原生适配器在用）。
-`\tag{1}` 同理不会被清洗，会作为公式体的一部分进入渲染。
+备份在 `/backends/vllm-mineru/backend.py.bak-<时间戳>`。
+这是本地修改，**LocalAI 镜像升级后需要重新应用**。
 
-试过用 system prompt 抑制，无效——MinerU 对裸 `<formula>` 稳定输出 `\[\mathbf{A}\]`。
+### 仍存在的缺陷：裸 `<formula>` 让模型越界
 
-**② 裸 `<formula>` 让模型越界，把正文吃进公式**
-
-实测有一条公式输出 `\mathrm{wherehead_{i}=Attention(...)}` ——
+有一条公式输出 `\mathrm{wherehead_{i}=Attention(...)}` ——
 把正文的 "where" 和下一行的 `head_i = ...` 粘成了一个 `\mathrm{}`。
-这不是渲染问题，是内容错误。根因是 `_get_prompt()` 硬编码 `<formula>`，
-而这是 CodeFormulaV2/Granite-Docling 的控制 token，不是 MinerU 的指令格式。
 
-**可选修法**（都需权衡，未实施）：
+根因是 docling 的 `_get_prompt()` 硬编码发 `<formula>`，而这是
+CodeFormulaV2/Granite-Docling 的控制 token，不是 MinerU 的指令格式。
+模型把它当整页解析任务，于是把相邻行一起读了进来。
 
-| 方案 | 效果 | 代价 |
-| --- | --- | --- |
-| 加剥离代理（LocalAI 前面 30 行 FastAPI，去掉 `\[ \]` 和 `\tag{}`） | 彻底修复 ①② 的分隔符部分 | 多一个容器 |
-| 换官方 `granite_docling` 预设 | 官方路径，`_post_process` 天然干净 | 258M 精度低，且输出带 SynthFormulaNet 的空格 |
-| 关闭公式增强，公式留图 | 不损坏 | Markdown 只剩 `<!-- formula-not-decoded -->`，只有 HTML 会回退成图片 |
+这属于模型看图行为，后端改不了，只能换 VLM 管线或接受。
