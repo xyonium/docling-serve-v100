@@ -38,6 +38,14 @@ RUN uv pip install --python /opt/app-root/bin/python \
 # 但编译进去的 arch 标志是静态可查的。
 RUN /opt/app-root/bin/python -c "import torch; f=torch._C._cuda_getArchFlags(); print('torch', torch.__version__, '| cuda', torch.version.cuda); print('arch flags:', f); assert torch.version.cuda and torch.version.cuda.startswith('12.'), 'wrong cuda: %s' % torch.version.cuda; assert 'sm_70' in f, 'missing sm_70: %s' % f; print('OK: V100 (sm_70) supported')"
 
+# MinerU2.5-Pro 把行间公式包在 \[ ... \] 里；MinerU 自己的 pipeline 会剥掉，
+# docling 不会，于是 docling-core 再套一层 $$ 就变成 \$\$\[...\]\$\$，HTML/MathML 导出损坏。
+# 补丁在 docling 侧做规范化（与推理后端无关，换 vLLM/llama.cpp/任何 OpenAI 兼容端点都生效）。
+COPY patch-docling.py /tmp/patch-docling.py
+RUN /opt/app-root/bin/python /tmp/patch-docling.py /opt/app-root/lib/python3.14/site-packages \
+ && rm -f /tmp/patch-docling.py \
+ && /opt/app-root/bin/python -c "import docling.models.stages.code_formula.code_formula_vlm_model as m, docling.utils.mineru_utils as u; assert hasattr(m, '_strip_outer_latex_wrapper'), 'formula patch missing'; assert '_strip_outer_latex_wrapper' in open(u.__file__).read(), 'mineru_utils patch missing'; print('OK: latex wrapper patch applied')"
+
 USER 1001
 
 LABEL org.opencontainers.image.description="Docling Serve (CPU deps) + PyTorch cu129 for Tesla V100"
