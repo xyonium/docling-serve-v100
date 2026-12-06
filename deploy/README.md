@@ -74,3 +74,27 @@ curl -X POST http://host:5001/v1/convert/file \
 `deploy/docling.env` 里的预设 JSON 会随 docling 版本变 schema（1.30 的 `api_overrides`
 在 1.41 已改成 `engine_options`）。CI 会用镜像自身的 pydantic 模型校验这些预设，
 schema 不兼容时构建直接失败。
+
+## 表格模型：为什么默认用 tableformer_v1_accurate 而不是 v2
+
+用一份 4 页的中文经营报告实测（含常规横线表、三线表、多级合并表头、跨页长表）：
+
+| | grid 尺寸 | 单元格 | 空格 | 耗时 |
+| --- | --- | --- | --- | --- |
+| `tableformer_v1_accurate` | 7x5 / 21x5 / 11x6 | 35 / 105 / 66 | **0 / 0 / 0** | **4.03 s** |
+| `tableformer_v2` | 7x8 / 23x10 / 11x10 | 56 / 230 / 110 | 27 / **156** / 36 | 8.03 s |
+
+同一张 6 列表格的渲染结果：
+
+```
+v1:  | 营业收入 | 128,460 | 114,280 | 14,180 | 12.41% 交付订单增加 |
+v2:  | 营业收入 |         |         |        |         |          | 交付订单增加
+```
+
+v2 把 6 列切成 8 列，数值散落到错误单元格，还出现重复（9,860 出现两次），
+230 个格子里 156 个为空。官方模型卡也标注 TableFormerV2 是 **Preview**，
+并说明 Docling 默认仍是 V1。
+
+**结论：保持 `tableformer_v1_accurate`，不要切 v2。**
+（`tableformer_v2` 的权重不在默认 artifacts 里，需要
+`docling-tools models download tableformerv2` 单独下载 201 MB。）
