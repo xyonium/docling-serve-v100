@@ -120,7 +120,22 @@ v2 把 6 列切成 8 列，数值散落到错误单元格，还出现重复（9,
 
 ### 已知问题
 
-**① 公式 LaTeX 有字符间空格（已排查，非精度问题）**
+**① 公式 LaTeX：本地模型不可用，已改走 LocalAI MinerU**
+
+同一批公式（arXiv 1706.03762 第 1-8 页）三种后端对比：
+
+| 后端 | 输出 | 耗时 |
+| --- | --- | ---: |
+| 本地 `codeformulav2` | `A t t e n t i o n ( Q , K , V ) = \text {softmax} ( ... ) V & & ( 1 )` | 20.1 s |
+| LocalAI `granite-vision-4.1-4b` | `A t t e n t i o n ... \tag { 1 }` | 16.1 s |
+| **LocalAI `MinerU2.5-Pro`** | `\text{Attention}(Q, K, V) = \text{softmax}(...)V \tag{1}` | 22.2 s |
+
+**MinerU 是唯一没有单字符拆分的**，公式编号也是正确的 `\tag{1}`。
+已把 `DOCLING_SERVE_DEFAULT_CODE_FORMULA_PRESET` 指向自定义预设 `localai_formula`（engine_type=api）。
+
+单字符拆分与精度无关：`codeformulav2` 改成 fp32 后输出与 bf16 完全一致；
+`scale=3.0 / expansion_factor=0.05` 只能消掉 `& &` 杂讯，拆分依旧。
+
 
 ```
 $$A t t e n t i o n ( Q , K , V ) = \text {softmax} ( \frac { Q K ^ { T } } { \sqrt { d _ { k } } } ) V$$

@@ -77,7 +77,8 @@ services:
       interval: 30s
       timeout: 10s
       retries: 5
-      start_period: 90s
+      # 启动只要几秒（模型按需加载），90s 会让 Arcane 的 redeploy 超时
+      start_period: 25s
 
 volumes:
   docling_cache:
