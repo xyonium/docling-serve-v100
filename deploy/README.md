@@ -258,3 +258,51 @@ CodeFormulaV2/Granite-Docling 的控制 token，不是 MinerU 的指令格式。
 模型把它当整页解析任务，于是把相邻行一起读了进来。
 
 这属于模型看图行为，后端改不了，只能换 VLM 管线或接受。
+
+## Chunking 的正确用法（实测，2026-12-07）
+
+### 决定切分器的是 URL 路径，不是 `DEFAULT_CHUNKING_PRESET`
+
+服务端默认保持 `hierarchical` 即可。同一个生产实例（默认 hierarchical）实测：
+
+| 端点 | chunks | num_tokens |
+| --- | ---: | --- |
+| `POST /v1/chunk/hybrid/file` | **12** | 22 / 16 / 15 / 17 … |
+| `POST /v1/chunk/hierarchical/file` | 4 | 全 `None` |
+
+`:5001` 两次都传了相同的 `chunking_tokenizer` + `chunking_max_tokens`，只有路径不同。
+所以 `/v1/chunk/*` 用的是**请求里的扁平 `chunking_*` 字段** + 路径对应的切分器，
+`DEFAULT_CHUNKING_PRESET` 对这两个端点不起作用。
+
+### 要 token 约束的块，必须显式传 `chunking_max_tokens`
+
+`Qwen3-Embedding-0.6B` 的 `model_max_length` 是 32768；不传 `chunking_max_tokens` 时
+HybridChunker 读到 32768，几乎不会切分（实测整份合同仍是 1 块）。
+
+推荐请求：
+
+```bash
+curl -X POST http://127.0.0.1:5001/v1/chunk/hybrid/file \
+  -F "files=@doc.pdf" \
+  -F "chunking_tokenizer=Qwen/Qwen3-Embedding-0.6B" \
+  -F "chunking_max_tokens=512"
+```
+
+`chunking_tokenizer` 与下游 embedding 模型对齐即可；内置预设里
+`granite_embedding_278m` / `multilingual_e5_large` 都是 XLM-R 体系（原生中文），
+`minilm_l6` 是英文 WordPiece 词表，**中文会被切碎，不要用**。
+
+### 自定义 chunking 预设不可用（上游 bug）
+
+`DOCLING_SERVE_CUSTOM_CHUNKING_PRESETS` 里的预设无法作为默认值使用，会 `KeyError`。
+根因在 `docling_jobkit/convert/manager.py` 的 `_build_preset_registries()`：
+Chunking Registry 把 `"default"` 硬编码成 `source="docling"`，漏了其它 registry 都有的一行
+「默认值在自定义预设里则标记为 custom」的判断，于是 `parse_chunking_options()` 去
+`CHUNKING_PRESETS` 里找不到就抛错。所以**不要设自定义 chunking 预设**，
+用上面的请求级参数即可。
+
+### `HF_HOME` 必须在卷里
+
+tokenizer 默认下载到 `$HOME/.cache/huggingface`，而容器里 `HOME=/tmp`，
+重建容器就丢、下次要重新下载。compose 已把 `HF_HOME` 指到
+`/opt/app-root/src/.cache/huggingface`（在 `docling_cache` 卷内）。

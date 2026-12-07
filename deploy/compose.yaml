@@ -49,6 +49,8 @@ services:
     command: ["run"]
     environment:
       USER: docling
+      # chunking 的 HuggingFace tokenizer 缓存；默认 HOME=/tmp 会随容器重建丢失
+      HF_HOME: /opt/app-root/src/.cache/huggingface
       LOGNAME: docling
       HOME: /tmp
       DOCLING_DEVICE: "${DOCLING_DEVICE-cuda}"
