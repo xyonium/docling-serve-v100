@@ -325,7 +325,48 @@ docling 声明支持 37 种格式 / 95 个扩展名。实测了其中 19 种：
 | **XML 系（JATS / USPTO / XBRL）** | ❌ | `.xml` 同时匹配 4 种格式，docling 无法判定 → `File format not allowed`；传 `from_formats` 也无效 |
 | DOC / XLS / PPT（旧二进制） | 未测 | 无生成工具 |
 
-## 音视频：docling 原生 ASR 在此镜像上不可用
+## 音视频：docling 原生 ASR 不可用，但 LocalAI ASR 可接入（时间戳需对齐器）
+
+docling 的音频管线默认走 inline whisper，在 Python 3.14 上装不了：
+
+```
+whisper is not installed. Unfortunately its dependencies are not yet available for Python 3.14.
+```
+
+**但 docling 同时提供了 API 版 ASR**（`docling.datamodel.pipeline_options.ApiAsrOptions`）：
+它向 `url` 发 multipart，要求 `response_format=verbose_json` 且返回带时间戳的 `segments`。
+docling-serve 没有暴露这个配置（settings 里没有 `asr_*`），要用需要打补丁注入。
+
+### 时间戳必须配强制对齐器
+
+LocalAI 的 `qwen-asr-batched` 后端只有在模型带 **forced aligner** 时才产出 `time_stamps`，
+否则退化成单段 `start=0,end=0`（`backend.py` 里 `ts = getattr(r,'time_stamps',None) or []`
+→ 空则 append 一个零时长段）。
+
+在 `/models/qwen3-asr-batched.yaml` 的 `options` 加一行即可：
+
+```yaml
+options:
+    - torch_dtype:fp16
+    - attn_implementation:sdpa
+    - max_new_tokens:1024
+    - max_inference_batch_size:8
+    - forced_aligner:Qwen/Qwen3-ForcedAligner-0.6B
+```
+
+实测（60 秒中文会议片段）：
+
+| | 无对齐器 | 有对齐器 |
+| --- | --- | --- |
+| segments | 1 | **23** |
+| 时间轴 | 0 → 0 | **0.00 → 60.00s，单调递增** |
+| 文本 | 256 字 | 256 字（一致） |
+| 耗时 | 12.8–13.0 s | **10.9–11.0 s** |
+
+首次加载会下载 0.6B 对齐器（约 1.2 GB fp16），之后热态不受影响。
+注意 `request.timestamp_granularities` 只控制"怎么切分"，没有对齐器时传它无效。
+
+## 音视频（旧说明，保留备查）
 
 ```
 whisper is not installed. Unfortunately its dependencies are not yet available for Python 3.14.
