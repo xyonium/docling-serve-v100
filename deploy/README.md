@@ -306,3 +306,64 @@ Chunking Registry 把 `"default"` 硬编码成 `source="docling"`，漏了其它
 tokenizer 默认下载到 `$HOME/.cache/huggingface`，而容器里 `HOME=/tmp`，
 重建容器就丢、下次要重新下载。compose 已把 `HF_HOME` 指到
 `/opt/app-root/src/.cache/huggingface`（在 `docling_cache` 卷内）。
+
+## 输入格式实测（2026-12-07）
+
+docling 声明支持 37 种格式 / 95 个扩展名。实测了其中 19 种：
+
+| 格式 | 结果 | 备注 |
+| --- | --- | --- |
+| PDF / DOCX / XLSX / PPTX | ✅ | |
+| ODT / ODS / ODP | ✅ | LibreOffice 系 |
+| EPUB | ✅ | |
+| HTML / MHTML | ✅ | |
+| Markdown / LaTeX(.tex) | ✅ | |
+| Email(.eml) / iCalendar(.ics) | ✅ | |
+| VTT | ✅ | 配合 ASR 用 |
+| 图片 jpg / tiff / webp / png | ✅ | |
+| **RTF** | ❌ | 报 “unexpected error while opening”，镜像里缺可选依赖；官方声明支持但本构建不可用 |
+| **XML 系（JATS / USPTO / XBRL）** | ❌ | `.xml` 同时匹配 4 种格式，docling 无法判定 → `File format not allowed`；传 `from_formats` 也无效 |
+| DOC / XLS / PPT（旧二进制） | 未测 | 无生成工具 |
+
+## 音视频：docling 原生 ASR 在此镜像上不可用
+
+```
+whisper is not installed. Unfortunately its dependencies are not yet available for Python 3.14.
+```
+
+Python 3.14 上 whisper 依赖尚未发布，所以 `InputFormat.AUDIO/VIDEO` 必然 500。
+可行路径是 **LocalAI qwen3-asr-batched → VTT → docling**，实测 60 秒音频：
+
+```
+转写 256 字，耗时 12–24 秒（含模型加载波动）
+```
+
+## 代码增强：当前不可用（受公式模型牵连）
+
+docling 的 code 与 formula 共用同一个 preset。我们把公式切到 LocalAI MinerU 后，
+`do_code_enrichment=true` 时 MinerU 收到硬编码的 `<code>` 提示词，把它当表格解析，输出被
+OTSL 表格标记污染：
+
+```
+<fcel>import csvfrom collections import deque<lcel><nl>
+<fcel>def<fcel>moving_average(path, window=5):...
+```
+
+**结论：不要开 `do_code_enrichment`。** 若确实需要，只能把公式模型换回能理解 `<code>`
+的 CodeFormulaV2（本地 611 MB），代价是公式质量退回逐字符拆分。
+
+## Layout：新模型 egret_large 实测更差，保持 heron
+
+官方提供 5 个 layout 预设，其中 egret 系列是更新的 D-FINE 架构、体积更小
+（egret_large 125 MB vs heron 172 MB）。在 4 页中文经营报告上实测：
+
+| 模型 | 检出表格 | 网格 | md 字数 | text 元素 | 耗时 |
+| --- | ---: | --- | ---: | ---: | ---: |
+| **heron（当前默认）** | **3** | 7×5 / 21×5 / 11×6 | 5946 | 52 | 6.03 s |
+| egret_large | **0** | — | 2765 | 165 | 6.03 s |
+
+egret_large 一个表都没检出，且正文被切成 165 个碎片。**速度相同、质量明显更差，保持 heron。**
+
+注意：layout 的自定义预设也有和 chunking 相同的 registry bug——设成
+`DOCLING_SERVE_DEFAULT_LAYOUT_PRESET` 会导致启动失败（`No class found with the name ...`），
+只能在请求里用 `layout_preset=<id>` 指定。
