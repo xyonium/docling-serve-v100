@@ -338,19 +338,30 @@ Python 3.14 上 whisper 依赖尚未发布，所以 `InputFormat.AUDIO/VIDEO` �
 转写 256 字，耗时 12–24 秒（含模型加载波动）
 ```
 
-## 代码增强：当前不可用（受公式模型牵连）
+## 公式与代码增强：改发 MinerU 原生提示词后两者都正常
 
-docling 的 code 与 formula 共用同一个 preset。我们把公式切到 LocalAI MinerU 后，
-`do_code_enrichment=true` 时 MinerU 收到硬编码的 `<code>` 提示词，把它当表格解析，输出被
-OTSL 表格标记污染：
+docling 的 `CodeFormulaVlmModel._get_prompt()` 硬编码发送 `<formula>` / `<code>`，
+这是 CodeFormulaV2 / Granite-Docling 的控制标记。MinerU2.5-Pro 用自己的一套阶段提示词
+（`\nFormula Recognition:` / `\nText Recognition:` / `\nTable Recognition:`），
+收到不认识的标记会回退到无关任务——实测 `<code>` 拿到的是 OTSL 表格标记：
 
 ```
 <fcel>import csvfrom collections import deque<lcel><nl>
 <fcel>def<fcel>moving_average(path, window=5):...
 ```
 
-**结论：不要开 `do_code_enrichment`。** 若确实需要，只能把公式模型换回能理解 `<code>`
-的 CodeFormulaV2（本地 611 MB），代价是公式质量退回逐字符拆分。
+`<fcel>` / `<lcel>` / `<nl>` 是 MinerU 采用的 OTSL 表格格式标记
+（见 `mineru-vl-utils/post_process/otsl2html.py`），所以代码结构全毁。
+
+修复方式：`deploy/patch-docling.py` 增加一处补丁，在 `DOCLING_MINERU_PROMPTS=1` 时
+按元素类型发送 MinerU 原生提示词；关闭时保持原行为，方便切回本地 CodeFormulaV2。
+
+实测（同一份含 Python 代码的 PDF + arXiv 论文）：
+
+| 增强 | 提示词 | 结果 |
+| --- | --- | --- |
+| 代码 | `\nText Recognition:` | **17 行、含 `def`、缩进完整、无 OTSL** |
+| 公式 | `\nFormula Recognition:` | **6 条 LaTeX、无 `\[` 残留** |
 
 ## Layout：新模型 egret_large 实测更差，保持 heron
 

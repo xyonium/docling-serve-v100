@@ -108,6 +108,33 @@ MU_EQUATION_PATCHED = """        elif region.type == "equation":
                 text=_strip_outer_latex_wrapper(text),"""
 
 
+PROMPT_MARKER = "# [docling-v100 patch:prompts]"
+
+PROMPT_ANCHOR = '''        if label == "code":
+            return "<code>"
+        elif label == "formula":
+            return "<formula>"'''
+
+PROMPT_PATCHED = '''        # [docling-v100 patch:prompts] MinerU uses its own stage prompts; the
+        # <code>/<formula> tokens are CodeFormulaV2/Granite-Docling control tags
+        # and MinerU does not implement them (it answers with unrelated output,
+        # e.g. OTSL table tokens for <code>). Opt-in via DOCLING_MINERU_PROMPTS.
+        if os.environ.get("DOCLING_MINERU_PROMPTS", "").strip().lower() in (
+            "1",
+            "true",
+            "yes",
+            "on",
+        ):
+            if label == "code":
+                return "\\nText Recognition:"
+            elif label == "formula":
+                return "\\nFormula Recognition:"
+        if label == "code":
+            return "<code>"
+        elif label == "formula":
+            return "<formula>"'''
+
+
 def _ensure_re_import(text: str, path: Path) -> str:
     if "\nimport re\n" in text:
         return text
@@ -140,6 +167,26 @@ def patch_code_formula(path: Path) -> bool:
     ast.parse(text)
     path.write_text(text, encoding="utf-8")
     print(f"[patch-docling] Patched {path}.")
+    return True
+
+
+def patch_code_formula_prompts(path: Path) -> bool:
+    """Route MinerU's native stage prompts instead of CodeFormula control tags."""
+    text = path.read_text(encoding="utf-8")
+    if PROMPT_MARKER in text:
+        print(f"[patch-docling] {path} already carries the prompt patch; skipping.")
+        return False
+    if text.count(PROMPT_ANCHOR) != 1:
+        raise RuntimeError(
+            f"Expected exactly 1 prompt anchor in {path}, found {text.count(PROMPT_ANCHOR)}"
+        )
+    text = _ensure_re_import(text, path)
+    if "\nimport os\n" not in text:
+        text = text.replace("\nimport re\n", "\nimport os\nimport re\n", 1)
+    text = text.replace(PROMPT_ANCHOR, PROMPT_PATCHED, 1)
+    ast.parse(text)
+    path.write_text(text, encoding="utf-8")
+    print(f"[patch-docling] Patched prompts in {path}.")
     return True
 
 
@@ -182,6 +229,9 @@ def main() -> None:
     root = Path(sys.argv[1])
     changed = False
     changed |= patch_code_formula(
+        root / "docling" / "models" / "stages" / "code_formula" / "code_formula_vlm_model.py"
+    )
+    changed |= patch_code_formula_prompts(
         root / "docling" / "models" / "stages" / "code_formula" / "code_formula_vlm_model.py"
     )
     changed |= patch_mineru_utils(root / "docling" / "utils" / "mineru_utils.py")
