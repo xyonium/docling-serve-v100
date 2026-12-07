@@ -135,6 +135,53 @@ PROMPT_PATCHED = '''        # [docling-v100 patch:prompts] MinerU uses its own s
             return "<formula>"'''
 
 
+ASR_MARKER = "# [docling-v100 patch:asr]"
+
+ASR_ANCHOR = "            return DocumentConverter(format_options=format_options)"
+
+ASR_PATCHED = '''            # [docling-v100 patch:asr] Route audio/video through an
+            # OpenAI-compatible transcription endpoint. docling's default ASR is
+            # inline whisper, which has no wheels for Python 3.14, and
+            # docling-serve exposes no asr_* setting. Opt-in: set
+            # DOCLING_ASR_API_URL (and optionally MODEL / LANGUAGE).
+            import os as _asr_os
+
+            _asr_url = _asr_os.environ.get("DOCLING_ASR_API_URL", "").strip()
+            if _asr_url:
+                from docling.datamodel.pipeline_options import (
+                    ApiAsrOptions,
+                    AsrPipelineOptions,
+                )
+                from docling.document_converter import (
+                    AudioFormatOption,
+                    VideoFormatOption,
+                )
+
+                _asr_options = AsrPipelineOptions(
+                    asr_options=ApiAsrOptions(
+                        kind="api_model_options",
+                        url=_asr_url,
+                        model=_asr_os.environ.get(
+                            "DOCLING_ASR_API_MODEL", "whisper-1"
+                        ),
+                        language=_asr_os.environ.get("DOCLING_ASR_API_LANGUAGE")
+                        or None,
+                        timeout=float(
+                            _asr_os.environ.get("DOCLING_ASR_API_TIMEOUT", "600")
+                        ),
+                    ),
+                    enable_remote_services=True,
+                )
+                format_options[InputFormat.AUDIO] = AudioFormatOption(
+                    pipeline_options=_asr_options
+                )
+                format_options[InputFormat.VIDEO] = VideoFormatOption(
+                    pipeline_options=_asr_options
+                )
+
+            return DocumentConverter(format_options=format_options)'''
+
+
 def _ensure_re_import(text: str, path: Path) -> str:
     if "\nimport re\n" in text:
         return text
@@ -190,6 +237,27 @@ def patch_code_formula_prompts(path: Path) -> bool:
     return True
 
 
+def patch_jobkit_asr(root: Path) -> bool:
+    """Route audio/video conversion through an OpenAI-compatible ASR endpoint."""
+    path = root / "docling_jobkit" / "convert" / "manager.py"
+    if not path.exists():
+        print(f"[patch-docling] {path} not found; skipping ASR patch.")
+        return False
+    text = path.read_text(encoding="utf-8")
+    if ASR_MARKER in text:
+        print(f"[patch-docling] {path} already carries the ASR patch; skipping.")
+        return False
+    if text.count(ASR_ANCHOR) != 1:
+        raise RuntimeError(
+            f"Expected exactly 1 converter anchor in {path}, found {text.count(ASR_ANCHOR)}"
+        )
+    text = text.replace(ASR_ANCHOR, ASR_PATCHED, 1)
+    ast.parse(text)
+    path.write_text(text, encoding="utf-8")
+    print(f"[patch-docling] Patched ASR wiring in {path}.")
+    return True
+
+
 def patch_mineru_utils(path: Path) -> bool:
     text = path.read_text(encoding="utf-8")
     if MARKER in text:
@@ -234,6 +302,7 @@ def main() -> None:
     changed |= patch_code_formula_prompts(
         root / "docling" / "models" / "stages" / "code_formula" / "code_formula_vlm_model.py"
     )
+    changed |= patch_jobkit_asr(root)
     changed |= patch_mineru_utils(root / "docling" / "utils" / "mineru_utils.py")
     print(f"[patch-docling] done (changed={changed}).")
 
