@@ -46,6 +46,27 @@ RUN /opt/app-root/bin/python /tmp/patch-docling.py /opt/app-root/lib/python3.14/
  && rm -f /tmp/patch-docling.py \
  && /opt/app-root/bin/python -c "import docling.models.stages.code_formula.code_formula_vlm_model as m, docling.utils.mineru_utils as u; assert hasattr(m, '_strip_outer_latex_wrapper'), 'formula patch missing'; assert '_strip_outer_latex_wrapper' in open(u.__file__).read(), 'mineru_utils patch missing'; print('OK: latex wrapper patch applied')"
 
+# 旧版 Office 支持（.doc/.rtf/.xls/.ppt）。docling 的 convert_to_modern_format()
+# 会调用 PATH 上的 `soffice` 把它们转成现代格式；CentOS Stream 10 已移除 LibreOffice，
+# 官方仓库也没有 catdoc/unrtf/pandoc，所以用上游 AppImage（自包含）并在构建期裁剪。
+# 实测：rtf/doc/xls/ppt 五种往返转换在裁剪后全部正常，增益约 +555 MB。
+ARG LO_APPIMAGE=https://appimages.libreitalia.org/LibreOffice-fresh.basic-x86_64.AppImage
+RUN microdnf install -y --nodocs --setopt=install_weak_deps=0 \
+      libXinerama nss nspr dbus-libs cairo cups-libs fontconfig freetype \
+ && microdnf clean all \
+ && curl -fsSL -o /tmp/lo.AppImage "${LO_APPIMAGE}" \
+ && chmod +x /tmp/lo.AppImage \
+ && cd /tmp && /tmp/lo.AppImage --appimage-extract >/dev/null \
+ && mkdir -p /opt/libreoffice \
+ && cp -a /tmp/squashfs-root/opt/libreoffice*/. /opt/libreoffice/ \
+ && rm -rf /tmp/squashfs-root /tmp/lo.AppImage \
+ && rm -rf /opt/libreoffice/help /opt/libreoffice/share/gallery \
+           /opt/libreoffice/share/extensions /opt/libreoffice/share/wizards \
+           /opt/libreoffice/share/template /opt/libreoffice/share/config/images_*.zip \
+ && printf '#!/bin/sh\n# uid 1001 has no /etc/passwd entry, so LibreOffice cannot resolve\n# $SYSUSERCONFIG; pin a per-PID profile instead.\nexec /opt/libreoffice/program/soffice -env:UserInstallation=file:///tmp/lo-profile-$$ "$@"\n' > /usr/local/bin/soffice \
+ && chmod +x /usr/local/bin/soffice \
+ && soffice --version
+
 USER 1001
 
 LABEL org.opencontainers.image.description="Docling Serve (CPU deps) + PyTorch cu129 for Tesla V100"

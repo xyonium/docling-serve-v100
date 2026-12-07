@@ -378,3 +378,44 @@ egret_large 一个表都没检出，且正文被切成 165 个碎片。**速度�
 注意：layout 的自定义预设也有和 chunking 相同的 registry bug——设成
 `DOCLING_SERVE_DEFAULT_LAYOUT_PRESET` 会导致启动失败（`No class found with the name ...`），
 只能在请求里用 `layout_preset=<id>` 指定。
+
+### 旧版 Office（.doc/.rtf/.xls/.ppt）：用 LibreOffice AppImage 支持
+
+docling 对 `.doc`/`.rtf` 的处理是先转成 DOCX：
+
+```python
+if in_doc.format in {InputFormat.DOC, InputFormat.RTF}:
+    path_or_stream = convert_to_modern_format(path_or_stream, in_doc.format.value, "docx")
+```
+
+`convert_to_modern_format()` 通过 `get_libreoffice_cmd()` 在 PATH 上找 `soffice`，
+找不到直接抛 `RuntimeError`。`.xls`→`.xlsx`、`.ppt`→`.pptx` 同理。
+
+**CentOS Stream 10 已移除 LibreOffice**（`microdnf repoquery "libreoffice*"` 报
+No package matches），仓库里也没有 catdoc/antiword/unrtf/pandoc。所以构建期改用
+上游 AppImage（自包含），解压后裁剪：
+
+| 项 | 体积 |
+| --- | ---: |
+| AppImage 文件 | 283 MB |
+| 解压后 | 736 MB |
+| **裁剪后（保留转换所需）** | **538 MB** |
+| 额外系统库（nss/nspr/cairo 等 8 个包，27 个 RPM） | 18.5 MB |
+| **镜像净增** | **≈ 555 MB** |
+
+裁剪掉：`help`、`share/gallery`、`share/extensions`、`share/wizards`、
+`share/template`、`share/config/images_*.zip`。裁剪后转换功能已复测。
+
+**踩坑：容器以 uid 1001 运行且 `/etc/passwd` 里没有该用户**，LibreOffice 无法解析
+`$SYSUSERCONFIG`，会报 `User installation could not be completed`。所以
+`/usr/local/bin/soffice` 是个包装脚本，显式固定 profile 目录：
+
+```sh
+#!/bin/sh
+exec /opt/libreoffice/program/soffice -env:UserInstallation=file:///tmp/lo-profile-$$ "$@"
+```
+
+按 PID 隔离还可以避免并发请求时 profile 锁冲突。
+
+实测（uid 1001，裁剪后）：`.rtf`→docx、`.doc`↔docx、`.xls`→xlsx、`.ppt`→pptx
+全部成功，中文正文/表格/幻灯片内容完整。
