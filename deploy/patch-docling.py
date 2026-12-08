@@ -151,32 +151,35 @@ ASR_PATCHED = '''            # [docling-v100 patch:asr] Route audio/video throug
                 from docling.datamodel.pipeline_options import (
                     ApiAsrOptions,
                     AsrPipelineOptions,
+                    VideoPipelineOptions,
                 )
                 from docling.document_converter import (
                     AudioFormatOption,
                     VideoFormatOption,
                 )
 
-                _asr_options = AsrPipelineOptions(
-                    asr_options=ApiAsrOptions(
-                        kind="api_model_options",
-                        url=_asr_url,
-                        model=_asr_os.environ.get(
-                            "DOCLING_ASR_API_MODEL", "whisper-1"
-                        ),
-                        language=_asr_os.environ.get("DOCLING_ASR_API_LANGUAGE")
-                        or None,
-                        timeout=float(
-                            _asr_os.environ.get("DOCLING_ASR_API_TIMEOUT", "600")
-                        ),
+                _api_asr = ApiAsrOptions(
+                    kind="api_model_options",
+                    url=_asr_url,
+                    model=_asr_os.environ.get("DOCLING_ASR_API_MODEL", "whisper-1"),
+                    language=_asr_os.environ.get("DOCLING_ASR_API_LANGUAGE") or None,
+                    timeout=float(
+                        _asr_os.environ.get("DOCLING_ASR_API_TIMEOUT", "600")
                     ),
-                    enable_remote_services=True,
                 )
+                # Audio and video run different pipelines with different options
+                # classes; VideoPipelineOptions adds frame sampling and diarization.
                 format_options[InputFormat.AUDIO] = AudioFormatOption(
-                    pipeline_options=_asr_options
+                    pipeline_options=AsrPipelineOptions(
+                        asr_options=_api_asr,
+                        enable_remote_services=True,
+                    )
                 )
                 format_options[InputFormat.VIDEO] = VideoFormatOption(
-                    pipeline_options=_asr_options
+                    pipeline_options=VideoPipelineOptions(
+                        asr_options=_api_asr,
+                        enable_remote_services=True,
+                    )
                 )
 
             return DocumentConverter(format_options=format_options)'''
