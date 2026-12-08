@@ -31,6 +31,9 @@
 services:
   docling-serve:
     image: ${DOCLING_IMAGE-ghcr.io/xyonium/docling-serve-v100:latest}
+    # Arcane 的 deploy 只重建容器，不会重新解析 :latest 标签；
+    # 加 pull_policy 让它每次都拉最新镜像（否则要手动 docker pull）。
+    pull_policy: always
     container_name: ${DOCLING_CONTAINER_NAME-docling-serve}
     restart: unless-stopped
     security_opt:
