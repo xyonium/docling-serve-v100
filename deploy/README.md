@@ -460,3 +460,19 @@ exec /opt/libreoffice/program/soffice -env:UserInstallation=file:///tmp/lo-profi
 
 实测（uid 1001，裁剪后）：`.rtf`→docx、`.doc`↔docx、`.xls`→xlsx、`.ppt`→pptx
 全部成功，中文正文/表格/幻灯片内容完整。
+
+### 视频输入：需要 ffmpeg
+
+docling 处理视频时会先抽音轨再交给 ASR，PATH 上没有 ffmpeg 会直接报：
+
+```
+FFmpeg is required for video processing but was not found on PATH.
+```
+
+CentOS Stream 10 仓库**没有** `ffmpeg-free`，所以镜像里用 johnvansickle 的静态构建，
+只保留 `ffmpeg` 本体（77 MB，不要 ffprobe/ffplay）。解压用 Python 的 `tarfile`——
+基础镜像里没有 `tar` 命令。
+
+音频输入（wav/m4a 等）**不需要** ffmpeg：`ApiAsrOptions` 那条路径由服务端解码。
+但 LocalAI 的 `qwen-asr-batched` 后端原先用 soundfile 解码，而 libsndfile 不认 AAC，
+所以 M4A 会静默丢掉全部时间戳；已在后端加 ffmpeg 回退（详见上一节）。

@@ -46,6 +46,16 @@ RUN /opt/app-root/bin/python /tmp/patch-docling.py /opt/app-root/lib/python3.14/
  && rm -f /tmp/patch-docling.py \
  && /opt/app-root/bin/python -c "import docling.models.stages.code_formula.code_formula_vlm_model as m, docling.utils.mineru_utils as u; assert hasattr(m, '_strip_outer_latex_wrapper'), 'formula patch missing'; assert '_strip_outer_latex_wrapper' in open(u.__file__).read(), 'mineru_utils patch missing'; print('OK: latex wrapper patch applied')"
 
+# 视频输入需要 PATH 上有 ffmpeg（docling 会先抽音轨再交给 ASR）。
+# CentOS Stream 10 仓库没有 ffmpeg-free，tar 也不在基础镜像里，所以用静态构建
+# 并用 Python 的 tarfile 解压；只保留 ffmpeg 本体（77 MB），不要 ffprobe/ffplay。
+RUN cd /tmp \
+ && curl -fsSL -o ff.tar.xz "https://johnvansickle.com/ffmpeg/releases/ffmpeg-release-amd64-static.tar.xz" \
+ && python3 -c "import tarfile; tarfile.open('ff.tar.xz', 'r:xz').extractall('.')" \
+ && install -m 0755 ffmpeg-*-amd64-static/ffmpeg /usr/local/bin/ffmpeg \
+ && rm -rf ffmpeg-*-amd64-static ff.tar.xz \
+ && ffmpeg -version | head -1
+
 # 旧版 Office 支持（.doc/.rtf/.xls/.ppt）。docling 的 convert_to_modern_format()
 # 会调用 PATH 上的 `soffice` 把它们转成现代格式；CentOS Stream 10 已移除 LibreOffice，
 # 官方仓库也没有 catdoc/unrtf/pandoc，所以用上游 AppImage（自包含）并在构建期裁剪。
