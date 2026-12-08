@@ -322,7 +322,7 @@ docling 声明支持 37 种格式 / 95 个扩展名。实测了其中 19 种：
 | VTT | ✅ | 配合 ASR 用 |
 | 图片 jpg / tiff / webp / png | ✅ | |
 | **RTF** | ❌ | 报 “unexpected error while opening”，镜像里缺可选依赖；官方声明支持但本构建不可用 |
-| **XML 系（JATS / USPTO / XBRL）** | ❌ | `.xml` 同时匹配 4 种格式，docling 无法判定 → `File format not allowed`；传 `from_formats` 也无效 |
+| **XML 系（JATS / USPTO / DocLang / MediaWiki / XBRL）** | ✅（需内容匹配 schema） | 真实 JATS 文章实测 71,352 字转换成功。`.xml` 走**内容嗅探**：内容能匹配某个 schema 才识别，否则报 `File format not allowed`。手写的假 XML 就是这个下场——不是格式不支持 |
 | DOC / XLS / PPT（旧二进制） | 未测 | 无生成工具 |
 
 ## 音视频：docling 原生 ASR 不可用，但 LocalAI ASR 可接入（时间戳需对齐器）
